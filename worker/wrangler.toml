@@ -1,0 +1,11 @@
+name = "v2ray-sub-worker"
+main = "index.js"
+compatibility_date = "2024-01-01"
+
+[vars]
+# Set these via CLI before deploying:
+#   wrangler var put GITHUB_RAW_BASE "https://raw.githubusercontent.com/YOUR_USER/YOUR_REPO/main/subs"
+GITHUB_RAW_BASE = ""
+
+[observability]
+enabled = true
