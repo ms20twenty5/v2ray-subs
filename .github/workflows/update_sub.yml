@@ -2,7 +2,7 @@ name: Auto-Update V2Ray Subscriptions
 
 on:
   schedule:
-    - cron: '0 */2 * * *'   # every 2 hours
+    - cron: '*/10 * * * *'   # every 10 minutes
   push:
     branches: [main]
   workflow_dispatch:

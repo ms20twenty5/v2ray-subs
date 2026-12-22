@@ -684,12 +684,18 @@ def main():
         print("No collected links found. Run harvester.py first.")
         return
 
-    logger.info(f"Testing {len(links)} collected links")
+    # Test a random subset per run to keep cycle fast (10-min target)
+    import random
+    if len(links) > MAX_TEST_PER_RUN:
+        test_links = random.sample(links, MAX_TEST_PER_RUN)
+    else:
+        test_links = links
+
+    logger.info(f"Testing {len(test_links)} of {len(links)} collected links")
 
     # Download Xray if needed
-    connector = aiohttp.TCPConnector(ssl=False)
-
     async def _download():
+        connector = aiohttp.TCPConnector(ssl=False)
         async with aiohttp.ClientSession(connector=connector) as session:
             return await download_xray(session)
 
@@ -699,11 +705,22 @@ def main():
         print("Xray binary unavailable. Cannot test proxies.")
         return
 
-    # Test all nodes
-    working, failed = asyncio.run(test_all_nodes(links))
+    # Test selected nodes
+    working, failed = asyncio.run(test_all_nodes(test_links))
 
     # Limit output nodes
     working_limited = working[:MAX_OUTPUT_NODES]
+
+    # NON-DISRUPTIVE: If no new working nodes found, keep existing working.txt unchanged
+    if len(working_limited) == 0:
+        if os.path.exists(WORKING_FILE):
+            logger.warning("No new working nodes found. Keeping existing working.txt unchanged.")
+            print("No new working nodes found. Keeping existing subscription unchanged.")
+            return
+        else:
+            logger.error("No working nodes found and no existing backup.")
+            print("No working nodes found.")
+            return
 
     # Save results
     save_results(working_limited, failed)
