@@ -68,18 +68,18 @@ XRAY_BIN_LINUX = os.path.join(XRAY_BIN_DIR, "xray")
 # ---------------------------------------------------------------------------
 # Default settings (overridable via environment variables)
 # ---------------------------------------------------------------------------
-MAX_CONCURRENT_TESTS = int(os.environ.get("V2RAY_MAX_CONCURRENT_TESTS", "5"))
-CONNECTION_TIMEOUT = float(os.environ.get("V2RAY_CONNECTION_TIMEOUT", "5.0"))
-HTTPS_TIMEOUT = float(os.environ.get("V2RAY_HTTPS_TIMEOUT", "8.0"))
-MAX_LATENCY_MS = int(os.environ.get("V2RAY_MAX_LATENCY_MS", "1500"))
-MAX_OUTPUT_NODES = int(os.environ.get("V2RAY_MAX_OUTPUT_NODES", "50"))
-FETCH_TIMEOUT = float(os.environ.get("V2RAY_FETCH_TIMEOUT", "20.0"))
+MAX_CONCURRENT_TESTS = int(os.environ.get("V2RAY_MAX_CONCURRENT_TESTS", "10"))
+CONNECTION_TIMEOUT = float(os.environ.get("V2RAY_CONNECTION_TIMEOUT", "4.0"))
+HTTPS_TIMEOUT = float(os.environ.get("V2RAY_HTTPS_TIMEOUT", "6.0"))
+MAX_LATENCY_MS = int(os.environ.get("V2RAY_MAX_LATENCY_MS", "1000"))
+MAX_OUTPUT_NODES = int(os.environ.get("V2RAY_MAX_OUTPUT_NODES", "100"))
+FETCH_TIMEOUT = float(os.environ.get("V2RAY_FETCH_TIMEOUT", "15.0"))
 MAX_RETRIES = int(os.environ.get("V2RAY_MAX_RETRIES", "1"))
 RETRY_DELAY = float(os.environ.get("V2RAY_RETRY_DELAY", "1.0"))
-BACKOFF_MULTIPLIER = float(os.environ.get("V2RAY_BACKOFF_MULTIPLIER", "2.0"))
+BACKOFF_MULTIPLIER = float(os.environ.get("V2RAY_BACKOFF_MULTIPLIER", "1.5"))
 
 # How many nodes to test per run (keeps 10-min cycle fast)
-MAX_TEST_PER_RUN = int(os.environ.get("V2RAY_MAX_TEST_PER_RUN", "100"))
+MAX_TEST_PER_RUN = int(os.environ.get("V2RAY_MAX_TEST_PER_RUN", "120"))
 
 # Failover settings
 FAILOVER_COOLDOWN_SECONDS = int(os.environ.get("V2RAY_FAILOVER_COOLDOWN", "300"))

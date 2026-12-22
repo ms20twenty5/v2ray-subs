@@ -3,8 +3,8 @@
 builder.py - Smart Subscription Builder
 
 Builds Base64-encoded and plain-text subscription files from verified
-working proxy nodes. Uses reliability scoring (not latency alone) for
-ranking. Generates per-protocol subscription files and maintains
+working proxy nodes. Sorts by latency (lowest first) for fastest
+connections. Generates per-protocol subscription files and maintains
 a backup of the last working subscription.
 
 Output:
@@ -38,11 +38,9 @@ from config import (
     ensure_directories,
     atomic_write,
     backup_file,
-    restore_file,
     utc_now_iso,
 )
 from utils import (
-    compute_health_score,
     get_host_port,
     get_logger,
     get_scheme,
@@ -55,21 +53,19 @@ from utils import (
 )
 
 # ---------------------------------------------------------------------------
-# Node labeling
+# Node labeling - sorted by latency (lowest first)
 # ---------------------------------------------------------------------------
 def build_node_label(link: str, latency_ms: int, country_code: str = None,
-                     protocol: str = None, health_score: float = None) -> str:
+                     protocol: str = None) -> str:
     """Build a readable node label:
-    [Flag] CC Protocol LatencyMS [Score]
+    [Flag] CC Protocol LatencyMS
 
-    Country flag only added when country_code is reliably known.
-    Health score included when available.
+    Sorted by latency so fastest nodes appear at the top.
     """
     scheme = (protocol or get_scheme(link)).upper()
     flag = COUNTRY_FLAGS.get(country_code, "") if country_code else ""
     cc_part = f"{country_code} " if country_code else ""
-    score_part = f" [{health_score:.0f}]" if health_score is not None else ""
-    return f"{flag}{cc_part}{scheme} {latency_ms}ms{score_part}"
+    return f"{flag}{cc_part}{scheme} {latency_ms}ms"
 
 
 def deduplicate_nodes(links: list) -> list:
@@ -86,105 +82,42 @@ def deduplicate_nodes(links: list) -> list:
 
 
 # ---------------------------------------------------------------------------
-# Reliability scoring for ranking
+# Build subscription content - sorted by latency
 # ---------------------------------------------------------------------------
-def compute_node_ranking(link: str, latency_ms: int = None,
-                         success_count: int = 0,
-                         total_attempts: int = 1,
-                         last_success_minutes: int = None,
-                         recent_failures: int = 0,
-                         health_score: float = None) -> float:
-    """Compute a ranking score for a node (higher = better).
-
-    Uses health score if available, otherwise computes from raw metrics.
-    Never ranks by latency alone.
-    """
-    if health_score is not None:
-        return health_score
-
-    return compute_health_score(
-        latency_ms=latency_ms,
-        success_count=success_count,
-        total_attempts=max(total_attempts, 1),
-        last_success_minutes=last_success_minutes,
-        recent_failures=recent_failures,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Build subscription content
-# ---------------------------------------------------------------------------
-def build_subscriptions(working_results: list, max_nodes: int = MAX_OUTPUT_NODES,
+def build_subscriptions(working_links: list, max_nodes: int = MAX_OUTPUT_NODES,
                         latency_map: dict = None,
                         country_map: dict = None,
-                        protocol_map: dict = None,
-                        health_map: dict = None,
-                        attempt_map: dict = None,
-                        failure_map: dict = None) -> dict:
+                        protocol_map: dict = None) -> dict:
     """Build subscription content from verified working nodes.
 
-    Args:
-        working_results: List of test result dicts from tester.py.
-        max_nodes: Maximum number of nodes to export.
-        latency_map: Optional dict mapping link -> latency_ms.
-        country_map: Optional dict mapping link -> country_code.
-        protocol_map: Optional dict mapping link -> protocol.
-        health_map: Optional dict mapping link -> health_score.
-        attempt_map: Optional dict mapping link -> total_attempts.
-        failure_map: Optional dict mapping link -> recent_failures.
-
-    Returns:
-        dict with 'b64', 'raw', 'per_protocol', and 'stats'.
+    Sorted by latency (lowest first) so fastest nodes are at the top.
     """
     latency_map = latency_map or {}
     country_map = country_map or {}
     protocol_map = protocol_map or {}
-    health_map = health_map or {}
-    attempt_map = attempt_map or {}
-    failure_map = failure_map or {}
 
-    # Build list of enriched node entries
+    # Deduplicate
+    unique_links = deduplicate_nodes(working_links)
+
+    # Build enriched node entries with latency for sorting
     nodes = []
-    for result in working_results:
-        link = result["link"]
-        lat = result.get("latency_ms")
-        cc = country_map.get(link) or result.get("country_code")
-        proto = protocol_map.get(link) or result.get("scheme") or get_scheme(link)
-        score = health_map.get(link) or result.get("health_score")
-        attempts = attempt_map.get(link) or result.get("attempts", 1)
-        failures = failure_map.get(link) or result.get("consecutive_failures", 0)
-
-        # Compute ranking score
-        rank_score = compute_node_ranking(
-            link=link,
-            latency_ms=lat,
-            total_attempts=attempts,
-            recent_failures=failures,
-            health_score=score,
-        )
+    for link in unique_links:
+        lat = latency_map.get(link)
+        cc = country_map.get(link)
+        proto = protocol_map.get(link) or get_scheme(link)
 
         nodes.append({
             "link": link,
-            "latency_ms": lat,
+            "latency_ms": lat if lat is not None else 999999,
             "country_code": cc,
             "protocol": proto,
-            "rank_score": rank_score,
-            "health_score": score,
         })
 
-    # Deduplicate by fingerprint, keeping highest rank
-    seen = {}
-    for node in nodes:
-        fp = link_fingerprint(node["link"])
-        if fp not in seen or node["rank_score"] > seen[fp]["rank_score"]:
-            seen[fp] = node
-    unique_nodes = list(seen.values())
-
-    # Sort by rank score descending (best first)
-    unique_nodes.sort(key=lambda n: n["rank_score"], reverse=True)
+    # Sort by latency (lowest first) - fastest nodes at top
+    nodes.sort(key=lambda n: n["latency_ms"])
 
     # Limit output
-    selected = unique_nodes[:max_nodes]
+    selected = nodes[:max_nodes]
 
     # Build labeled links for all protocols
     all_labeled = []
@@ -192,17 +125,15 @@ def build_subscriptions(working_results: list, max_nodes: int = MAX_OUTPUT_NODES
 
     for node in selected:
         link = node["link"]
-        lat = node["latency_ms"] or 0
+        lat = node["latency_ms"]
         cc = node["country_code"]
         proto = node["protocol"]
-        score = node.get("health_score")
 
         label = build_node_label(
             link=link,
             latency_ms=lat,
             country_code=cc,
             protocol=proto,
-            health_score=score,
         )
         labeled_link = set_remark(link, label)
         all_labeled.append(labeled_link)
@@ -220,22 +151,27 @@ def build_subscriptions(working_results: list, max_nodes: int = MAX_OUTPUT_NODES
 
     # Build per-protocol contents
     per_protocol_content = {}
-    for proto, links in per_protocol.items():
-        if links:
-            content = "\n".join(links) + "\n"
+    for proto, links_list in per_protocol.items():
+        if links_list:
+            content = "\n".join(links_list) + "\n"
             per_protocol_content[proto] = {
                 "raw": content,
                 "b64": base64.urlsafe_b64encode(
                     content.encode("utf-8")
                 ).decode().rstrip("="),
-                "count": len(links),
+                "count": len(links_list),
             }
 
     stats = {
-        "total_input": len(working_results),
-        "unique_nodes": len(unique_nodes),
+        "total_input": len(working_links),
+        "unique_nodes": len(unique_links),
         "exported_nodes": len(selected),
         "protocol_counts": {p: len(v) for p, v in per_protocol.items() if v},
+        "avg_latency_ms": round(
+            sum(n["latency_ms"] for n in selected if n["latency_ms"] != 999999) / 
+            max(1, len([n for n in selected if n["latency_ms"] != 999999])),
+            1
+        ) if selected else 0,
     }
 
     return {
@@ -278,7 +214,6 @@ def save_subscriptions(b64_content: str, raw_content: str,
         # Attempt rollback
         logger.info("Attempting rollback to last good subscription")
         try:
-            # Find most recent backups
             import glob
             import shutil
             for target in [SUB_B64_FILE, SUB_RAW_FILE, STATUS_FILE]:
@@ -301,9 +236,7 @@ def save_status(stats: dict):
         "last_update": utc_now_iso(),
         **stats,
     }
-    # Backup existing status
     backup_file(STATUS_FILE)
-    from config import atomic_write
     atomic_write(STATUS_FILE, json.dumps(status, indent=2))
     logger.info(f"Saved status to {STATUS_FILE}")
 
@@ -324,7 +257,6 @@ def main():
     logger.info(f"Building subscription from {len(working_links)} working nodes")
 
     # Build minimal result objects from working links
-    # (In production, these would come from tester results with full metadata)
     working_results = []
     for link in working_links:
         working_results.append({
@@ -354,7 +286,7 @@ def main():
         "tested_nodes": result["stats"]["total_input"],
         "working_nodes": len(working_links),
         "failed_nodes": 0,
-        "average_latency": 0,
+        "average_latency": result["stats"].get("avg_latency_ms", 0),
         "exported_nodes": result["stats"]["exported_nodes"],
         "protocol_counts": result["stats"]["protocol_counts"],
     }

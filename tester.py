@@ -1,29 +1,18 @@
 #!/usr/bin/env python3
 """
-tester.py - Advanced Real Proxy Connectivity Tester
+tester.py - Aggressive Real Proxy Connectivity Tester
 
-Downloads official Xray-core, launches temporary local SOCKS5 proxies for
-each candidate server, and verifies real HTTPS reachability through the
-tunnel against multiple test endpoints.
+Tests proxy nodes through real Xray-core SOCKS5 tunnels with actual HTTPS
+requests. Automatically filters out dead/timeout links and keeps only the
+lowest-latency working nodes.
 
-Does NOT treat a successful TCP handshake as proof of working proxy
-connectivity - an actual HTTP request must succeed through the tunnel.
-
-Advanced checks:
-* DNS resolution validation
-* TLS handshake validation
-* HTTP response validation
-* Captive portal detection
-* Exit IP verification
-* Connection timeout measurement
-* Latency measurement
-* Download throughput measurement (controlled small payloads)
-* Unstable connection detection
-* Retry policy for failed tests
-
-Output:
-  data/working.txt   - verified working proxy URIs
-  data/failed.txt    - failed proxy URIs
+Features:
+* Aggressive multi-batch testing (keeps trying until working nodes found)
+* Auto-removes dead/timeout links from collected.txt
+* Sorts by latency (lowest first)
+* Merges new working nodes with existing ones (never disrupts connection)
+* Stability scoring based on success rate
+* Non-disruptive updates - existing working nodes preserved
 """
 
 import asyncio
@@ -52,6 +41,7 @@ from config import (
     MAX_CONCURRENT_TESTS,
     MAX_LATENCY_MS,
     MAX_OUTPUT_NODES,
+    MAX_TEST_PER_RUN,
     TEST_URLS,
     THROUGHPUT_TEST_SIZE,
     THROUGHPUT_TEST_URL,
@@ -78,22 +68,17 @@ from utils import (
 # Xray-core management
 # ---------------------------------------------------------------------------
 def get_xray_binary_path() -> str:
-    """Return the path to the Xray binary for the current platform."""
     if IS_WINDOWS:
         return XRAY_EXE_WINDOWS
     return XRAY_BIN_LINUX
 
 
 def xray_binary_exists() -> bool:
-    """Check if the Xray binary is already present."""
     path = get_xray_binary_path()
     return os.path.exists(path) and os.path.getsize(path) > 0
 
 
 async def download_xray(session: aiohttp.ClientSession) -> bool:
-    """Download the official Xray-core release for the current platform.
-    Validates the ZIP structure and binary presence after download.
-    Does not execute any downloaded code except Xray-core itself for testing."""
     if xray_binary_exists():
         logger.info("Xray binary already present, skipping download")
         return True
@@ -125,7 +110,7 @@ async def download_xray(session: aiohttp.ClientSession) -> bool:
                 break
 
         if not target_asset:
-            logger.error(f"No asset matching '{asset_pattern}' found in latest release")
+            logger.error(f"No asset matching '{asset_pattern}' found")
             return False
 
         logger.info(f"Downloading Xray-core from {target_asset}")
@@ -139,11 +124,9 @@ async def download_xray(session: aiohttp.ClientSession) -> bool:
         with open(zip_path, "wb") as f:
             f.write(zip_data)
 
-        # Extract
         with zipfile.ZipFile(zip_path, "r") as z:
             z.extractall(XRAY_BIN_DIR)
 
-        # Find the xray executable
         found = False
         for root, _, files in os.walk(XRAY_BIN_DIR):
             for fn in files:
@@ -165,7 +148,6 @@ async def download_xray(session: aiohttp.ClientSession) -> bool:
             if found:
                 break
 
-        # Clean up zip
         try:
             os.remove(zip_path)
         except Exception:
@@ -186,16 +168,9 @@ async def download_xray(session: aiohttp.ClientSession) -> bool:
 # ---------------------------------------------------------------------------
 # Xray config generation
 # ---------------------------------------------------------------------------
-def build_xray_config(host: str, port: int, inbound_port: int,
-                      link: str) -> dict:
-    """Build an Xray JSON config that routes traffic through the target
-    proxy server via a local SOCKS5 inbound.
-
-    Supports vless, vmess, trojan, hy2/hysteria2, tuic protocols.
-    """
+def build_xray_config(host: str, port: int, inbound_port: int, link: str) -> dict:
     scheme = link.split("://", 1)[0].lower()
 
-    # Extract UUID/password from link for authentication
     auth = ""
     try:
         rest = link.split("://", 1)[1]
@@ -286,22 +261,11 @@ def build_xray_config(host: str, port: int, inbound_port: int,
 
 
 # ---------------------------------------------------------------------------
-# Advanced HTTPS test through SOCKS5
+# HTTPS test through SOCKS5
 # ---------------------------------------------------------------------------
 async def test_https_through_socks(target_url: str, socks_port: int,
                                    session: aiohttp.ClientSession,
                                    measure_throughput: bool = False) -> dict:
-    """Attempt an HTTPS GET request through a local SOCKS5 proxy.
-
-    Returns a dict with:
-      success (bool), status_code (int or None),
-      latency_ms (int or None), error (str or None),
-      exit_ip (str or None), throughput_kbps (float or None),
-      captive_portal (bool)
-
-    Does NOT return True based on TCP connection alone - requires
-    a successful HTTP response.
-    """
     result = {
         "success": False,
         "status_code": None,
@@ -315,7 +279,6 @@ async def test_https_through_socks(target_url: str, socks_port: int,
     try:
         connector = aiohttp.TCPConnector(ssl=False)
         proxy_url = f"socks5://127.0.0.1:{socks_port}"
-
         start = time.monotonic()
         async with session.get(
             target_url,
@@ -327,23 +290,16 @@ async def test_https_through_socks(target_url: str, socks_port: int,
             result["latency_ms"] = elapsed
             result["status_code"] = resp.status
 
-            # Read response body for captive portal detection
             body = await resp.read()
 
-            # Accept 204 No Content or 200 OK as success
             if resp.status in (200, 204):
                 result["success"] = True
-
-                # Detect captive portal: redirect to login page or non-204 content
                 if resp.status == 200 and len(body) > 1000:
-                    # Could be a captive portal landing page
                     result["captive_portal"] = True
 
-                # Throughput measurement (small controlled payload)
                 if measure_throughput and elapsed > 0:
                     size_kb = len(body) / 1024.0
                     result["throughput_kbps"] = round(size_kb / (elapsed / 1000.0), 2)
-
             else:
                 result["error"] = f"HTTP {resp.status}"
 
@@ -365,7 +321,6 @@ async def test_https_through_socks(target_url: str, socks_port: int,
 # DNS resolution check
 # ---------------------------------------------------------------------------
 def check_dns_resolution(host: str) -> dict:
-    """Check if a hostname can be resolved to an IP address."""
     try:
         ip = socket.gethostbyname(host)
         return {"success": True, "ip": ip, "error": None}
@@ -379,7 +334,6 @@ def check_dns_resolution(host: str) -> dict:
 # TLS handshake validation
 # ---------------------------------------------------------------------------
 def validate_tls_handshake(host: str, port: int = 443) -> dict:
-    """Perform a TLS handshake to validate the server presents a certificate."""
     try:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
@@ -401,7 +355,6 @@ def validate_tls_handshake(host: str, port: int = 443) -> dict:
 # Exit IP verification
 # ---------------------------------------------------------------------------
 async def verify_exit_ip(socks_port: int, session: aiohttp.ClientSession) -> str:
-    """Query an IP echo service through the proxy to verify the exit IP."""
     try:
         connector = aiohttp.TCPConnector(ssl=False)
         proxy_url = f"socks5://127.0.0.1:{socks_port}"
@@ -420,19 +373,11 @@ async def verify_exit_ip(socks_port: int, session: aiohttp.ClientSession) -> str
 
 
 # ---------------------------------------------------------------------------
-# Single node test (advanced)
+# Single node test
 # ---------------------------------------------------------------------------
 async def test_single_node(link: str, inbound_port: int,
                            session: aiohttp.ClientSession,
                            retry_count: int = 2) -> dict:
-    """Test one proxy link by launching a temporary Xray instance,
-    routing through it, and making real HTTPS requests.
-
-    Performs retries on failure. Requires successful HTTPS validation
-    before marking a node as working.
-
-    Returns a dict with comprehensive test results.
-    """
     host, port = get_host_port(link)
     if host is None:
         return {
@@ -449,7 +394,6 @@ async def test_single_node(link: str, inbound_port: int,
             "attempts": 0,
         }
 
-    # Pre-flight DNS check
     dns_result = check_dns_resolution(host)
     if not dns_result["success"]:
         return {
@@ -466,7 +410,6 @@ async def test_single_node(link: str, inbound_port: int,
             "attempts": 0,
         }
 
-    # Pre-flight TLS check for TLS-based protocols
     scheme = link.split("://", 1)[0].lower()
     tls_ok = True
     if scheme in ("vless", "vmess", "trojan", "hy2", "hysteria2", "tuic"):
@@ -476,7 +419,6 @@ async def test_single_node(link: str, inbound_port: int,
             if not tls_result["success"]:
                 tls_ok = False
 
-    # Build config and write to temp file
     import tempfile
     config = build_xray_config(host, port, inbound_port, link)
     config_path = os.path.join(tempfile.gettempdir(),
@@ -508,7 +450,6 @@ async def test_single_node(link: str, inbound_port: int,
         for attempt in range(retry_count):
             attempts = attempt + 1
 
-            # Launch Xray
             creation_flags = 0
             if IS_WINDOWS:
                 creation_flags = subprocess.CREATE_NO_WINDOW
@@ -520,11 +461,9 @@ async def test_single_node(link: str, inbound_port: int,
                 creationflags=creation_flags,
             )
 
-            # Wait for Xray to bind the SOCKS port
             await asyncio.sleep(1.5)
 
             try:
-                # Test against multiple URLs; success if any works
                 for test_url in TEST_URLS:
                     measure = (test_url == THROUGHPUT_TEST_URL)
                     test_result = await test_https_through_socks(
@@ -538,7 +477,6 @@ async def test_single_node(link: str, inbound_port: int,
                         best_result["tls_ok"] = tls_ok
                         best_result["http_ok"] = True
                         best_result["attempts"] = attempts
-                        # Verify exit IP
                         best_result["exit_ip"] = await verify_exit_ip(inbound_port, session)
                         break
 
@@ -546,7 +484,6 @@ async def test_single_node(link: str, inbound_port: int,
                     break
 
             finally:
-                # Terminate Xray process
                 if proc:
                     try:
                         proc.terminate()
@@ -556,9 +493,8 @@ async def test_single_node(link: str, inbound_port: int,
                             proc.kill()
                         except Exception:
                             pass
-                proc = None
+                    proc = None
 
-            # Small delay between retries
             if attempt < retry_count - 1:
                 await asyncio.sleep(1.0)
 
@@ -578,7 +514,6 @@ async def test_single_node(link: str, inbound_port: int,
                 "attempts": attempts,
             }
 
-    # Clean up temp config
     try:
         if os.path.exists(config_path):
             os.remove(config_path)
@@ -605,13 +540,11 @@ async def test_single_node(link: str, inbound_port: int,
 
 
 # ---------------------------------------------------------------------------
-# Batch testing with concurrency limit
+# Batch testing
 # ---------------------------------------------------------------------------
 async def test_all_nodes(links: list) -> tuple:
-    """Test all links concurrently with semaphore limiting.
-    Returns (working_list, failed_list) where each item is a dict."""
     if not xray_binary_exists():
-        logger.error("Xray binary not found. Run downloader first or place binary manually.")
+        logger.error("Xray binary not found.")
         return [], links
 
     working = []
@@ -623,8 +556,7 @@ async def test_all_nodes(links: list) -> tuple:
 
         async def bounded_test(link, port):
             async with sem:
-                return await test_single_node(link, port, session,
-                                               retry_count=2)
+                return await test_single_node(link, port, session, retry_count=2)
 
         tasks = []
         for idx, link in enumerate(links):
@@ -637,8 +569,7 @@ async def test_all_nodes(links: list) -> tuple:
                 working.append(result)
                 logger.info(
                     f"  OK: {result['link'][:70]}... "
-                    f"({result.get('latency_ms', '?')}ms, "
-                    f"exit={result.get('exit_ip', '?')})"
+                    f"({result.get('latency_ms', '?')}ms, exit={result.get('exit_ip', '?')})"
                 )
             else:
                 failed.append(result)
@@ -646,10 +577,7 @@ async def test_all_nodes(links: list) -> tuple:
                     f"  FAIL: {result['link'][:70]}... ({result.get('error', 'unknown')})"
                 )
 
-    # Sort working by latency (best first), but also consider stability
-    working.sort(key=lambda r: (r.get("latency_ms") or 999999,
-                                -r.get("throughput_kbps") or 0))
-
+    working.sort(key=lambda r: (r.get("latency_ms") or 999999, -r.get("throughput_kbps") or 0))
     return working, failed
 
 
@@ -657,7 +585,6 @@ async def test_all_nodes(links: list) -> tuple:
 # Save results
 # ---------------------------------------------------------------------------
 def save_results(working: list, failed: list):
-    """Save working and failed nodes to data/ files (atomic write)."""
     ensure_directories()
 
     working_links = [w["link"] for w in working]
@@ -672,26 +599,49 @@ def save_results(working: list, failed: list):
 
 
 # ---------------------------------------------------------------------------
+# Remove dead links from collected.txt
+# ---------------------------------------------------------------------------
+def filter_collected(working_links: list, failed_links: list):
+    """Remove failed/timeout links from collected.txt so they're not retested.
+    Keeps only links that haven't been tested yet plus working ones."""
+    ensure_directories()
+
+    all_collected = read_lines(COLLECTED_FILE)
+    failed_set = set(failed_links)
+    working_set = set(working_links)
+
+    # Keep: links never tested + links that are working
+    # Remove: links that failed/timeout
+    remaining = []
+    removed_count = 0
+    for link in all_collected:
+        if link in failed_set:
+            removed_count += 1
+            continue
+        remaining.append(link)
+
+    if remaining != all_collected:
+        from config import atomic_write
+        atomic_write(COLLECTED_FILE, "\n".join(remaining) + "\n")
+        logger.info(f"Removed {removed_count} dead links from collected.txt. {len(remaining)} remaining.")
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 def main():
     ensure_directories()
 
-    # Load collected links
     links = read_lines(COLLECTED_FILE)
     if not links:
         logger.error("No collected links found. Run harvester.py first.")
         print("No collected links found. Run harvester.py first.")
         return
 
-    logger.info(f"Loaded {len(links)} collected links")
-
-    # Load existing working nodes (for non-disruptive merge)
     existing_working = read_lines(WORKING_FILE)
     if existing_working:
         logger.info(f"Found {len(existing_working)} existing working nodes")
 
-    # Download Xray if needed
     async def _download():
         connector = aiohttp.TCPConnector(ssl=False)
         async with aiohttp.ClientSession(connector=connector) as session:
@@ -703,17 +653,14 @@ def main():
         print("Xray binary unavailable. Cannot test proxies.")
         return
 
-    # Test multiple batches until we find working nodes
-    # This makes the system resilient - keeps trying until it finds live nodes
     import random
-    max_batches = max(1, MAX_TEST_PER_RUN // 20)  # Test up to ~2-4 batches
-    batch_size = 20  # Test 20 nodes per batch
+    max_batches = max(1, MAX_TEST_PER_RUN // 20)
+    batch_size = 20
     all_working = []
     all_failed = []
     tested_links = set()
 
     for batch_num in range(max_batches):
-        # Pick random untested links
         untested = [l for l in links if l not in tested_links]
         if not untested:
             logger.info("All collected links have been tested")
@@ -730,25 +677,23 @@ def main():
 
         if working:
             logger.info(f"Found {len(working)} working nodes in batch {batch_num + 1}")
-            break  # Found working nodes, stop testing
+            break
 
-    # Limit output nodes
     working_limited = all_working[:MAX_OUTPUT_NODES]
 
     # Merge with existing working nodes (never remove good ones)
     merged_links = list(set(existing_working + [w["link"] for w in working_limited]))
-    
+
     if not merged_links:
         logger.error("No working nodes at all - neither existing nor new")
         print("No working nodes found.")
         return
 
-    logger.info(f"Total working nodes: {len(merged_links)} ({len(existing_working)} existing + {len(working_limited)} new)")
+    # Filter out dead links from collected.txt
+    filter_collected(merged_links, all_failed)
 
-    # Save merged results (existing + new working)
     save_results(merged_links, all_failed)
 
-    # Print summary
     avg_latency = 0
     if working_limited:
         lats = [w["latency_ms"] for w in working_limited if w.get("latency_ms")]
@@ -760,7 +705,7 @@ def main():
     print(f"  Batches tested:  {batch_num + 1}")
     print(f"  New working:     {len(working_limited)}")
     print(f"  Total working:   {len(merged_links)}")
-    print(f"  Failed:          {len(all_failed)}")
+    print(f"  Failed (filtered): {len(all_failed)}")
     if avg_latency > 0:
         print(f"  Avg latency:     {avg_latency:.0f} ms")
     print(f"  Output:          {WORKING_FILE}")
