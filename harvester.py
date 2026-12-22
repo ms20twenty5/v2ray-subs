@@ -560,12 +560,8 @@ async def main():
         print(f"[*] {len(tcp_passed)} nodes passed TCP test", flush=True)
 
         # 8. Verification: TCP results are already confirmed reachable
-        # Xray-core download attempted for future tunnel verification
-        xray_ready = await download_xray(session)
-        if xray_ready:
-            print("[*] Xray-core available for tunnel verification (TCP used as primary check)", flush=True)
-        else:
-            print("[!] Xray-core unavailable: using TCP results only", flush=True)
+        # Skip Xray download on Linux server runner (Windows exe not needed)
+        print("[*] Using TCP verification (server-safe)", flush=True)
 
         verified = tcp_passed  # TCP test already confirms IP:port reachability
         print(f"[*] {len(verified)} live verified nodes", flush=True)
