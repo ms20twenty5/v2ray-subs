@@ -1,0 +1,2 @@
+vless://uuid1@1.2.3.4:443?security=tls&sni=example.com#VLESS%2045ms
+vless://uuid2@13.14.15.16:8443?security=reality&pbk=xxx&sid=yyy#VLESS%20200ms

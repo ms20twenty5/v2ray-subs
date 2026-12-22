@@ -1,0 +1,15 @@
+{
+  "last_update": "2026-12-22T21:19:41Z",
+  "total_collected": 4,
+  "valid_nodes": 4,
+  "tested_nodes": 4,
+  "working_nodes": 4,
+  "failed_nodes": 0,
+  "average_latency": 111,
+  "exported_nodes": 4,
+  "protocol_counts": {
+    "vless": 2,
+    "trojan": 1,
+    "hy2": 1
+  }
+}

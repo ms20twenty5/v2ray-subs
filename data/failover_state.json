@@ -1,0 +1,50 @@
+{
+  "active_node": "vless://b@2.2.2.2:443#B",
+  "nodes": {
+    "vless://a@1.1.1.1:443#A": {
+      "link": "vless://a@1.1.1.1:443#A",
+      "latency_ms": 50,
+      "country_code": "US",
+      "protocol": "vless",
+      "success_count": 1,
+      "failure_count": 3,
+      "total_attempts": 4,
+      "last_success_time": 1797974236.4638681,
+      "last_failure_time": 1797974236.4690957,
+      "consecutive_failures": 3,
+      "consecutive_successes": 0,
+      "first_seen": 1797974236.4625404,
+      "health_score": 71.5
+    },
+    "vless://b@2.2.2.2:443#B": {
+      "link": "vless://b@2.2.2.2:443#B",
+      "latency_ms": 100,
+      "country_code": "DE",
+      "protocol": "vless",
+      "success_count": 1,
+      "failure_count": 0,
+      "total_attempts": 1,
+      "last_success_time": 1797974236.4644074,
+      "last_failure_time": null,
+      "consecutive_failures": 0,
+      "consecutive_successes": 1,
+      "first_seen": 1797974236.4629872,
+      "health_score": 100.0
+    },
+    "vless://c@3.3.3.3:443#C": {
+      "link": "vless://c@3.3.3.3:443#C",
+      "latency_ms": 200,
+      "country_code": "SG",
+      "protocol": "vless",
+      "success_count": 0,
+      "failure_count": 1,
+      "total_attempts": 1,
+      "last_success_time": null,
+      "last_failure_time": 1797974236.4649804,
+      "consecutive_failures": 1,
+      "consecutive_successes": 0,
+      "first_seen": 1797974236.46343,
+      "health_score": 38.0
+    }
+  }
+}

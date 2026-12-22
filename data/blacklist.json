@@ -1,0 +1,7 @@
+{
+  "vless://a@1.1.1.1:443#A": {
+    "reason": "timeout",
+    "blocked_until": 1798060636.4699786,
+    "failure_count": 1
+  }
+}

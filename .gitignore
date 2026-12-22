@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+venv*/.venv
+.env
+.python-version
+
+# OS
+.DS_Store
+Thumbs.db
+thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Data - dynamic output (regenerated each run)
+data/collected.txt
+data/working.txt
+data/failed.txt
+
+# Xray binaries - platform-specific, do not commit
+xray_bin/xray.exe
+xray_bin/xray
+xray_bin/geoip.dat
+xray_bin/geosite.dat
+xray_bin/wintun.dll
+xray_bin/LICENSE
+xray_bin/LICENSE-Wintun
+xray_bin/README.md
+xray_bin/xray_no_window.cmd
+xray_bin/xray_no_window.ps1
+xray_bin/xray_no_window.vbs
+xray_config.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Windows
+desktop.ini
+
+# GitHub Actions runtime
+.github/workflows/*.run
