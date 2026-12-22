@@ -79,7 +79,7 @@ RETRY_DELAY = float(os.environ.get("V2RAY_RETRY_DELAY", "1.0"))
 BACKOFF_MULTIPLIER = float(os.environ.get("V2RAY_BACKOFF_MULTIPLIER", "2.0"))
 
 # How many nodes to test per run (keeps 10-min cycle fast)
-MAX_TEST_PER_RUN = int(os.environ.get("V2RAY_MAX_TEST_PER_RUN", "40"))
+MAX_TEST_PER_RUN = int(os.environ.get("V2RAY_MAX_TEST_PER_RUN", "100"))
 
 # Failover settings
 FAILOVER_COOLDOWN_SECONDS = int(os.environ.get("V2RAY_FAILOVER_COOLDOWN", "300"))

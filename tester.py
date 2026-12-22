@@ -684,14 +684,12 @@ def main():
         print("No collected links found. Run harvester.py first.")
         return
 
-    # Test a random subset per run to keep cycle fast (10-min target)
-    import random
-    if len(links) > MAX_TEST_PER_RUN:
-        test_links = random.sample(links, MAX_TEST_PER_RUN)
-    else:
-        test_links = links
+    logger.info(f"Loaded {len(links)} collected links")
 
-    logger.info(f"Testing {len(test_links)} of {len(links)} collected links")
+    # Load existing working nodes (for non-disruptive merge)
+    existing_working = read_lines(WORKING_FILE)
+    if existing_working:
+        logger.info(f"Found {len(existing_working)} existing working nodes")
 
     # Download Xray if needed
     async def _download():
@@ -705,49 +703,67 @@ def main():
         print("Xray binary unavailable. Cannot test proxies.")
         return
 
-    # Test selected nodes
-    working, failed = asyncio.run(test_all_nodes(test_links))
+    # Test multiple batches until we find working nodes
+    # This makes the system resilient - keeps trying until it finds live nodes
+    import random
+    max_batches = max(1, MAX_TEST_PER_RUN // 20)  # Test up to ~2-4 batches
+    batch_size = 20  # Test 20 nodes per batch
+    all_working = []
+    all_failed = []
+    tested_links = set()
+
+    for batch_num in range(max_batches):
+        # Pick random untested links
+        untested = [l for l in links if l not in tested_links]
+        if not untested:
+            logger.info("All collected links have been tested")
+            break
+
+        batch_links = random.sample(untested, min(batch_size, len(untested)))
+        tested_links.update(batch_links)
+
+        logger.info(f"Batch {batch_num + 1}/{max_batches}: testing {len(batch_links)} nodes")
+
+        working, failed = asyncio.run(test_all_nodes(batch_links))
+        all_working.extend(working)
+        all_failed.extend(failed)
+
+        if working:
+            logger.info(f"Found {len(working)} working nodes in batch {batch_num + 1}")
+            break  # Found working nodes, stop testing
 
     # Limit output nodes
-    working_limited = working[:MAX_OUTPUT_NODES]
+    working_limited = all_working[:MAX_OUTPUT_NODES]
 
-    # NON-DISRUPTIVE: If no new working nodes found, keep existing working.txt unchanged
-    if len(working_limited) == 0:
-        if os.path.exists(WORKING_FILE):
-            logger.warning("No new working nodes found. Keeping existing working.txt unchanged.")
-            print("No new working nodes found. Keeping existing subscription unchanged.")
-            return
-        else:
-            logger.error("No working nodes found and no existing backup.")
-            print("No working nodes found.")
-            return
+    # Merge with existing working nodes (never remove good ones)
+    merged_links = list(set(existing_working + [w["link"] for w in working_limited]))
+    
+    if not merged_links:
+        logger.error("No working nodes at all - neither existing nor new")
+        print("No working nodes found.")
+        return
 
-    # Save results
-    save_results(working_limited, failed)
+    logger.info(f"Total working nodes: {len(merged_links)} ({len(existing_working)} existing + {len(working_limited)} new)")
+
+    # Save merged results (existing + new working)
+    save_results(merged_links, all_failed)
 
     # Print summary
     avg_latency = 0
-    total_throughput = 0
-    throughput_count = 0
     if working_limited:
         lats = [w["latency_ms"] for w in working_limited if w.get("latency_ms")]
         if lats:
             avg_latency = sum(lats) / len(lats)
-        tps = [w.get("throughput_kbps") for w in working_limited if w.get("throughput_kbps")]
-        if tps:
-            throughput_count = len(tps)
-            total_throughput = sum(tps)
-    avg_tp = total_throughput / throughput_count if throughput_count else 0
 
     print(f"\n{'='*60}")
     print(f"Test complete")
-    print(f"  Tested:        {len(links)}")
-    print(f"  Working:       {len(working_limited)}")
-    print(f"  Failed:        {len(failed)}")
-    print(f"  Avg latency:   {avg_latency:.0f} ms")
-    if throughput_count > 0:
-        print(f"  Avg throughput: {avg_tp:.1f} KB/s")
-    print(f"  Output:        {WORKING_FILE}")
+    print(f"  Batches tested:  {batch_num + 1}")
+    print(f"  New working:     {len(working_limited)}")
+    print(f"  Total working:   {len(merged_links)}")
+    print(f"  Failed:          {len(all_failed)}")
+    if avg_latency > 0:
+        print(f"  Avg latency:     {avg_latency:.0f} ms")
+    print(f"  Output:          {WORKING_FILE}")
     print(f"{'='*60}\n")
 
 
